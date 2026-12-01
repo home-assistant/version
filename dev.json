@@ -1,6 +1,6 @@
 {
   "channel": "dev",
-  "supervisor": "2026.12.0.dev0102",
+  "supervisor": "2026.12.0.dev0103",
   "homeassistant": {
     "default": "2027.1.0.dev202612010222",
     "qemux86-64": "2027.1.0.dev202612010222",
