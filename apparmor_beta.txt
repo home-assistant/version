@@ -28,7 +28,7 @@ profile hassio-supervisor flags=(attach_disconnected,mediate_deleted) {
   /bin/udevadm Ux,
   /sbin/udevd Ux,
   /usr/local/bin/python* ix,
-  /usr/bin/git cx,
+  /usr/bin/git cix,
   /usr/lib/bashio/** ix,
   /etc/s6/** ix,
   /run/{s6,s6-rc*,service}/** ix,
