@@ -53,14 +53,17 @@ jobs:
     - name: Calculate files to sign and push
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       id: calc_file_list
+      env:
+        CHANGED_FILES: ${{ steps.changed_files_push.outputs.all }}
+        FILES_INPUT: ${{ github.event.inputs.files }}
       with:
         script: |
-          const signed_files = "${{ env.SIGNED_FILES }}".split(' ')
+          const signed_files = process.env.SIGNED_FILES.split(' ')
           const full_image_channels = ['stable']
           const setDispatchChannels = (files) => core.setOutput("dispatch_channels", JSON.stringify(
             full_image_channels.filter(channel => files.includes(`${channel}.json`))))
           if ("${{ github.event_name }}" === "push") {
-            changed_files = JSON.parse('${{ steps.changed_files_push.outputs.all }}')
+            changed_files = JSON.parse(process.env.CHANGED_FILES)
             setDispatchChannels(changed_files)
             // Sign all files in case this workflow changes.
             if (changed_files.includes(".github/workflows/version.yml")) {
@@ -69,7 +72,7 @@ jobs:
             core.setOutput("changed_files", changed_files.join(' '))
             return changed_files.filter(value => signed_files.includes(value))
           } else {
-            input_files = "${{ github.event.inputs.files }}".split(' ')
+            input_files = process.env.FILES_INPUT.split(' ')
             setDispatchChannels(input_files)
             core.setOutput("changed_files", input_files.join(' '))
             return input_files.filter(value => signed_files.includes(value))
@@ -127,8 +130,9 @@ jobs:
       env:
         AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
         AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        FILES: ${{ needs.prepare.outputs.files }}
       run: |
-        for file in ${{ needs.prepare.outputs.files }}; do
+        for file in $FILES; do
           if [[ "$file" =~ \.txt|\.json|\.png ]]; then
             aws s3 sync . s3://version.home-assistant.io --exclude "*" --include "$file"
           fi
@@ -136,9 +140,11 @@ jobs:
 
     - name: Gather files for cache flush
       id: flush
+      env:
+        FILES: ${{ needs.prepare.outputs.files }}
       run: |
         declare -a files
-        for file in ${{ needs.prepare.outputs.files }}; do
+        for file in $FILES; do
           if [[ "$file" =~ \.txt|\.json ]]; then
             files+=("\"https:\/\/version.home-assistant.io\/$file\", ")
             if [[ "${{ env.SIGNED_FILES }}" =~ $file ]]; then
@@ -149,12 +155,14 @@ jobs:
         echo "files=[$(echo ${files[@]} | rev | cut -c 2- | rev)]" >> $GITHUB_OUTPUT
 
     - name: Flush CloudFlare cache
+      env:
+        FLUSH_FILES: ${{ steps.flush.outputs.files }}
       run: |
         curl --silent --show-error --fail -X POST \
           "https://api.cloudflare.com/client/v4/zones/${{ secrets.CF_ZONE }}/purge_cache" \
           -H "Authorization: Bearer ${{ secrets.CF_PURGE_TOKEN }}" \
           -H "Content-Type: application/json" \
-          --data '{"files": ${{ steps.flush.outputs.files }}}'
+          --data "{\"files\": $FLUSH_FILES}"
 
   dispatch-full-images:
     name: Dispatch full-image builds
