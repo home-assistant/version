@@ -8,8 +8,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "cosign used to sign the version files, pinned in the workflow",
-      "managerFilePatterns": ["/^\\.github/workflows/version\\.yml$/"],
+      "description": "cosign used to sign the published files, pinned in the workflows",
+      "managerFilePatterns": ["/^\\.github/workflows/(version|full-images)\\.yml$/"],
       "matchStrings": ["COSIGN_VERSION: \"(?<currentValue>[^\"]+)\""],
       "depNameTemplate": "sigstore/cosign",
       "datasourceTemplate": "github-releases"
