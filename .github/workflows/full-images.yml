@@ -1,0 +1,97 @@
+name: Full images manifest
+run-name: Publish ${{ inputs.channel }} full images manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel of the full images
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - beta
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
+concurrency:
+  group: full-images-manifest-${{ inputs.channel }}
+
+env:
+  COSIGN_VERSION: "v3.1.6"
+  SOURCE_REPO: home-assistant/operating-system-full-images
+  CHANNEL: ${{ inputs.channel }}
+  MANIFEST: haos-full-images-${{ inputs.channel }}.json
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.channel }} manifest
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Find the current release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$CHANNEL" == stable ]]; then
+            gh api "repos/$SOURCE_REPO/releases/latest" > release.json
+          else
+            gh api --paginate "repos/$SOURCE_REPO/releases" --jq '.[]' | \
+              jq -s --arg prefix "$CHANNEL-" '
+                [.[] | select(.draft == false and (.tag_name | startswith($prefix)))]
+                | sort_by(.published_at) | last
+              ' > release.json
+          fi
+          jq -e --arg channel "$CHANNEL" \
+            '.tag_name | test("^" + $channel + "-[0-9a-f]{40}$")' release.json > /dev/null || {
+            echo "::error::No published $CHANNEL release found in $SOURCE_REPO"
+            exit 1
+          }
+          echo "Publishing manifest for $(jq -r .tag_name release.json)"
+
+      - name: Download and verify manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(jq -r .tag_name release.json)
+          gh release download "$tag" --repo "$SOURCE_REPO" \
+            --pattern "$MANIFEST" --pattern "$MANIFEST.sig"
+          cosign verify-blob "$MANIFEST" \
+            --bundle "$MANIFEST.sig" \
+            --certificate-identity "https://github.com/$SOURCE_REPO/.github/workflows/build-channel.yml@refs/heads/main" \
+            --certificate-github-workflow-repository "$SOURCE_REPO" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          jq -e --arg channel "$CHANNEL" --arg tag "$tag" \
+            '.channel == $channel and .release == $tag' "$MANIFEST" > /dev/null || {
+            echo "::error::$MANIFEST does not describe $tag"
+            exit 1
+          }
+          cat "$MANIFEST"
+
+      - name: Upload manifest
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws s3 cp "$MANIFEST.sig" s3://version.home-assistant.io/
+          aws s3 cp "$MANIFEST" s3://version.home-assistant.io/
+
+      - name: Flush CloudFlare cache
+        env:
+          CF_ZONE: ${{ secrets.CF_ZONE }}
+          CF_PURGE_TOKEN: ${{ secrets.CF_PURGE_TOKEN }}
+        run: |
+          curl --silent --show-error --fail -X POST \
+            "https://api.cloudflare.com/client/v4/zones/$CF_ZONE/purge_cache" \
+            -H "Authorization: Bearer $CF_PURGE_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -nc --arg url "https://version.home-assistant.io/$MANIFEST" '{files: [$url, $url + ".sig"]}')"
